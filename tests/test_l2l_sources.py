@@ -139,3 +139,19 @@ def test_framing_rejects_nonfinite_values(field):
     kwargs[field] = float("nan")
     with pytest.raises(ValueError, match=f"{field} must be finite"):
         generate_framing_gcode(**kwargs)
+
+
+def test_l2l_offsets_and_mirror_place_every_coordinate():
+    image = Image.new("L", (2, 3), 255)
+    image.putpixel((0, 0), 0)  # top row: the highest Y, or the lowest once mirrored
+    base = [line for line in l2l_gcode(image, L2LProfile(width_mm=2, lines_per_mm=1))
+            if not line.startswith(";")]
+    placed = [line for line in l2l_gcode(image, L2LProfile(
+        width_mm=2, lines_per_mm=1, offset_x=5, offset_y=50, mirror_y=True))
+        if not line.startswith(";")]
+    assert any(" Y2.000" in line for line in base)
+    assert any(" Y48.000" in line for line in placed)
+    assert placed[-1] == "G0 X5.000 Y50.000"
+    shifted = [line for line in l2l_gcode(image, L2LProfile(
+        width_mm=2, lines_per_mm=1, overscan_mm=1, offset_x=5)) if line.startswith("G0 X")]
+    assert shifted[0].startswith("G0 X4.000")  # overscan starts 1 mm before column 0

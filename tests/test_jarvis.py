@@ -71,3 +71,24 @@ def test_jarvis_profile_rejects_invalid_settings(field, value):
     settings = {"width_mm": 1, field: value}
     with pytest.raises((TypeError, ValueError)):
         JarvisProfile(**settings)
+
+
+def test_jarvis_offsets_and_mirror_place_every_coordinate():
+    image = Image.new("L", (4, 2), 255)
+    image.putpixel((1, 1), 0)
+    base = JarvisProfile(width_mm=4, lines_per_mm=1, s_max=250)
+    placed = JarvisProfile(width_mm=4, lines_per_mm=1, s_max=250,
+                           offset_x=10, offset_y=100, mirror_y=True)
+    commands = list(jarvis_gcode(image, placed))
+    assert list(jarvis_gcode(image, base))[8:-2] == ["G0 X1.000 Y0.000 S0", "G1 X2.000 S250"]
+    assert commands[8:-2] == ["G0 X11.000 Y100.000 S0", "G1 X12.000 S250"]
+    assert commands[-2:] == ["M5", "G0 X10.000 Y100.000"]
+
+
+def test_placement_is_validated():
+    with pytest.raises(TypeError):
+        JarvisProfile(width_mm=4, offset_x="1")
+    with pytest.raises(ValueError):
+        JarvisProfile(width_mm=4, offset_y=float("nan"))
+    with pytest.raises(TypeError):
+        JarvisProfile(width_mm=4, mirror_y=1)

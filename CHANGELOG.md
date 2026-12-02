@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.1.0 - 2026-12-02
+
+### Added
+
+- `L2LProfile` and `JarvisProfile` take `offset_x`, `offset_y` (mm) and
+  `mirror_y`: every coordinate moves by the offsets, and with `mirror_y` every
+  Y becomes `offset_y - y`. They are applied to the coordinate tables, once per
+  column and row, so placing an engraving no longer needs a pass over every
+  G-code line. The final `G0` returns to the moved origin. With the defaults
+  the output is the same as 1.0.4.
+
 ## 1.0.4 - 2026-09-29
 
 ### Changed

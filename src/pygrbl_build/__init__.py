@@ -15,7 +15,7 @@ from . import _img2vec
 from . import _jarvis
 from . import _gcode_parser
 
-__version__ = "1.0.4"
+__version__ = "1.1.0"
 
 ImageSource = Union[str, os.PathLike, bytes, bytearray, Image.Image]
 SvgSource = Union[str, os.PathLike, bytes, bytearray]
@@ -77,6 +77,12 @@ class L2LProfile:
         invert: Engrave the negative.
         laser_on: "M4" for dynamic power (requires $32=1) or "M3" for
             constant power.
+        offset_x: X offset in mm added to every coordinate.
+        offset_y: Y offset in mm added to every coordinate.
+        mirror_y: Mirror Y: every Y becomes offset_y - y instead of
+            offset_y + y, for machines whose Y grows the other way.
+            Offsets and mirror are applied once per column and row,
+            so they cost nothing per G-code line.
 
     Raises:
         TypeError: On construction, if a field has the wrong type.
@@ -96,8 +102,12 @@ class L2LProfile:
     bidirectional: bool = True
     invert: bool = False
     laser_on: str = "M4"
+    offset_x: float = 0.0
+    offset_y: float = 0.0
+    mirror_y: bool = False
 
     def __post_init__(self) -> None:
+        _check_placement(self)
         for name in ("width_mm", "lines_per_mm", "overscan_mm"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -230,6 +240,41 @@ def _file_sha256(path: Union[str, os.PathLike], chars: int = 12) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:chars]
 
 
+def _check_placement(profile) -> None:
+    for name in ("offset_x", "offset_y"):
+        value = getattr(profile, name)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise TypeError(f"{name} must be a number, got {type(value).__name__}")
+        if not math.isfinite(value):
+            raise ValueError(f"{name} must be finite, got {value}")
+    if not isinstance(profile.mirror_y, bool):
+        raise TypeError("mirror_y must be bool")
+
+
+def _raster_tables(profile, w: int, h: int, px: float):
+    """Every coordinate string, once per column and row: the C engine
+    only picks them, so offsets and the Y mirror cost nothing per line.
+    """
+    ox, oy = profile.offset_x, profile.offset_y
+    ys_sign = -1.0 if profile.mirror_y else 1.0
+    xs = tuple(f"{ox + i * px:.3f}" for i in range(w + 1))
+    ys = tuple(f"{oy + ys_sign * (i * px):.3f}" for i in range(h))
+    overscan = profile.overscan_mm
+    if overscan > 0:
+        xm = tuple(f"{ox + i * px - overscan:.3f}" for i in range(w + 1))
+        xp = tuple(f"{ox + i * px + overscan:.3f}" for i in range(w + 1))
+    else:
+        xm = xp = None
+    return xs, ys, xm, xp
+
+
+def _raster_footer(profile) -> tuple:
+    """Beam off and back to the origin, which the offsets move."""
+    if profile.offset_x == 0 and profile.offset_y == 0:
+        return ("M5", "G0 X0 Y0")
+    return ("M5", f"G0 X{profile.offset_x:.3f} Y{profile.offset_y:.3f}")
+
+
 def _gcode_header(source_name: str, source_hash: str, profile: L2LProfile, w: int, h: int) -> list:
     """The traceability/setup preamble: library version, image hash,
     the complete profile and the modal setup, so any engraved piece can
@@ -286,15 +331,8 @@ def l2l_gcode(source: ImageSource, profile: L2LProfile) -> Iterator[str]:
     # strings and can outlive this frame by hours (it feeds a serial
     # port at engraving speed). Immutable containers make the cached
     # pointers structurally safe.
-    XS = tuple(f"{i * px:.3f}" for i in range(w + 1))
-    YS = tuple(f"{i * px:.3f}" for i in range(h))
+    XS, YS, XM, XP = _raster_tables(profile, w, h, px)
     SS = tuple(str(v) for v in range(max(profile.s_max, 1) + 1))
-    overscan = profile.overscan_mm
-    if overscan > 0:
-        XM: Optional[tuple] = tuple(f"{i * px - overscan:.3f}" for i in range(w + 1))
-        XP: Optional[tuple] = tuple(f"{i * px + overscan:.3f}" for i in range(w + 1))
-    else:
-        XM = XP = None
 
     body = _l2l_native.generate(
         img.tobytes(),
@@ -315,7 +353,7 @@ def l2l_gcode(source: ImageSource, profile: L2LProfile) -> Iterator[str]:
     return chain(
         _gcode_header(source_name, source_hash, profile, w, h),
         body,
-        ("M5", "G0 X0 Y0"),
+        _raster_footer(profile),
     )
 
 
@@ -327,6 +365,8 @@ class JarvisProfile:
     white pixels use S0. ``lines_per_mm`` controls dot pitch. Grayscale
     settings match LaserGRBL's image import; ``bidirectional`` and
     ``overscan_mm`` follow this library's existing raster conventions.
+    ``offset_x``, ``offset_y`` and ``mirror_y`` place the output as in
+    L2LProfile.
     """
 
     width_mm: float
@@ -343,8 +383,12 @@ class JarvisProfile:
     blue: int = 100
     brightness: int = 100
     contrast: int = 100
+    offset_x: float = 0.0
+    offset_y: float = 0.0
+    mirror_y: bool = False
 
     def __post_init__(self) -> None:
+        _check_placement(self)
         for name in ("width_mm", "lines_per_mm", "overscan_mm"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -386,14 +430,8 @@ def jarvis_gcode(source: ImageSource, profile: JarvisProfile) -> Iterator[str]:
     dots = _jarvis.prepare(image, profile)
     w, h = dots.size
     px = 1.0 / profile.lines_per_mm
-    xs = tuple(f"{i * px:.3f}" for i in range(w + 1))
-    ys = tuple(f"{i * px:.3f}" for i in range(h))
+    xs, ys, xm, xp = _raster_tables(profile, w, h, px)
     ss = tuple(str(i) for i in range(profile.s_max + 1))
-    if profile.overscan_mm:
-        xm = tuple(f"{i * px - profile.overscan_mm:.3f}" for i in range(w + 1))
-        xp = tuple(f"{i * px + profile.overscan_mm:.3f}" for i in range(w + 1))
-    else:
-        xm = xp = None
     body = _l2l_native.generate(
         dots.tobytes(), w, h, 2, 0, 0, 0, profile.s_max,
         xs, ys, ss, int(profile.bidirectional), xm, xp,
@@ -405,7 +443,7 @@ def jarvis_gcode(source: ImageSource, profile: JarvisProfile) -> Iterator[str]:
         f"; {w}x{h} px @ {profile.lines_per_mm} lines/mm (Jarvis)",
         "G90", "G21", f"{profile.laser_on} S0", f"G1 F{profile.feed}",
     ]
-    return chain(header, body, ("M5", "G0 X0 Y0"))
+    return chain(header, body, _raster_footer(profile))
 
 
 _FIRMWARES = ("grbl", "smoothie", "marlin", "vigowork")

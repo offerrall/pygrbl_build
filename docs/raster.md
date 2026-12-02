@@ -51,6 +51,23 @@ brightness, contrast and white clip, plus this library's bidirectional scan and
 optional overscan. The diffusion follows the coefficients and edge behavior of
 LaserGRBL's Jarvis implementation.
 
+## Placing the output (`offset_x`, `offset_y`, `mirror_y`)
+
+Both raster profiles start at the engraving's bottom-left, X0 Y0, with Y
+growing upward. `offset_x` and `offset_y` (mm) move every coordinate, and
+`mirror_y=True` makes every Y `offset_y - y`, for machines whose Y grows the
+other way. They apply to the coordinate tables computed once per column and
+row, so placing costs nothing per G-code line; the final `G0` returns to the
+moved origin. The defaults leave the output unchanged.
+
+```python
+from pygrbl_build import JarvisProfile, jarvis_gcode
+
+# A 90 mm image centred on a 120 mm bed whose Y points down.
+profile = JarvisProfile(width_mm=90.0, lines_per_mm=10.0,
+                        offset_x=15.0, offset_y=105.0, mirror_y=True)
+```
+
 ## Image inputs
 
 Every image function (`l2l_gcode`, `jarvis_gcode`, `img2vector_gcode` and
