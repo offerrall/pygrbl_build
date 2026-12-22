@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.1.1 - 2026-12-22
+
+### Changed
+
+- Pillow 12 and 13 are accepted, besides 11.
+
 ## 1.1.0 - 2026-12-02
 
 ### Added

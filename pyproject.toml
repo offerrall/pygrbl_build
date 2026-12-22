@@ -27,7 +27,7 @@ classifiers = [
 dynamic = ["version"]
 
 dependencies = [
-    "pillow>=11.3.0,<12",
+    "pillow>=11.3.0,<14",
 ]
 
 [project.urls]
